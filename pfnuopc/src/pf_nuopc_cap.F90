@@ -1232,6 +1232,28 @@ module parflow_nuopc
 
     ! call parflow c interface
     ! field dimensions (i,num_soil_layers,j)
+    ! void cplparflowsetpressure_(float * imp_pressure,
+    !                             int *   num_soil_layers,
+    !                             int *   num_cpy_layers,
+    !                             int *   ghost_size_i_lower,
+    !                             int *   ghost_size_j_lower,
+    !                             int *   ghost_size_i_upper,
+    !                             int *   ghost_size_j_upper,
+    !                             int *   ierror)
+    call cplparflowsetpressure(pf_pressurec%ptr, &
+      is%wrap%nz, is%wrap%nz, &
+      totalLWidth(1,1), totalLWidth(2,1), &
+      totalUWidth(1,1), totalUWidth(2,1), &
+      ierr)
+    if (ierr .ne. 0) then
+      call ESMF_LogSetError(ESMF_RC_NOT_IMPL, &
+        msg="cplparflowsetpressure failed.", &
+        line=__LINE__, file=__FILE__, rcToReturn=rc)
+      return
+    endif
+
+    ! call parflow c interface
+    ! field dimensions (i,num_soil_layers,j)
     ! void cplparflowadvance_(double *current_time, double *dt,
     !   float *imp_flux,     float *exp_pressure,
     !   float *exp_porosity, float *exp_saturation,

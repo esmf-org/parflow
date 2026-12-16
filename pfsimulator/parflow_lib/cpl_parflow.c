@@ -39,6 +39,7 @@
 amps_ThreadLocalDcl(PFModule *, Solver_module);
 amps_ThreadLocalDcl(PFModule *, solver);
 amps_ThreadLocalDcl(Vector   *, evap_trans);
+amps_ThreadLocalDcl(Vector   *, pressure);
 
 void cplparflowinit_(int *  fcom,
                      char * input_file,
@@ -117,6 +118,10 @@ void cplparflowinit_(int *  fcom,
   amps_ThreadLocal(evap_trans) = NewVectorType(grid, 1, 1, vector_cell_centered);
   InitVectorAll(amps_ThreadLocal(evap_trans), 0.0);
 
+  /* Create the PF vector holding pressure */
+  amps_ThreadLocal(pressure) = NewVectorType(grid, 1, 1, vector_cell_centered);
+  InitVectorAll(amps_ThreadLocal(pressure), 0.0);
+
   /* Processor Count X*Y */
   *numprocs = GlobalsNumProcs;
 
@@ -125,6 +130,39 @@ void cplparflowinit_(int *  fcom,
 
   /* Total Soil Layers (NZ) */
   *nz = GetInt("ComputationalGrid.NZ");
+
+  *ierror = 0;
+}
+
+
+void cplparflowsetpressure_(float * imp_pressure,
+                            int *   num_soil_layers,
+                            int *   num_cpy_layers,
+                            int *   ghost_size_i_lower,
+                            int *   ghost_size_j_lower,
+                            int *   ghost_size_i_upper,
+                            int *   ghost_size_j_upper,
+                            int *   ierror)
+{
+  ProblemData *problem_data = GetProblemDataRichards(amps_ThreadLocal(solver));
+  Vector *solver_mask = GetMaskRichards(amps_ThreadLocal(solver));
+  Vector *solver_pressure = GetPressureRichards(amps_ThreadLocal(solver));
+
+  VectorUpdateCommHandle *handle;
+
+  // initialize pressure vector with current pressure then
+  // copy imported pressure into pressure vector
+  PFVCopy(solver_pressure, amps_ThreadLocal(pressure));
+  CPL2PF(imp_pressure, *num_soil_layers, *num_cpy_layers,
+         *ghost_size_i_lower, *ghost_size_j_lower,
+         *ghost_size_i_upper, *ghost_size_j_upper,
+         amps_ThreadLocal(pressure),
+         ProblemDataIndexOfDomainTop(problem_data),
+         solver_mask);
+  handle = InitVectorUpdate(amps_ThreadLocal(pressure), VectorUpdateAll);
+  FinalizeVectorUpdate(handle);
+
+  SetPressureRichards(amps_ThreadLocal(solver), amps_ThreadLocal(pressure));
 
   *ierror = 0;
 }

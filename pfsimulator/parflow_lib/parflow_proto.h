@@ -1187,6 +1187,10 @@ Problem  *GetProblemRichards(PFModule *this_module);
 PFModule *GetICPhasePressureRichards(PFModule *this_module);
 Grid *GetGrid2DRichards(PFModule *this_module);
 Vector *GetMaskRichards(PFModule *this_module);
+Vector *GetPressureRichards(PFModule *this_module);
+void SetPressureRichards(PFModule *this_module,
+                         Vector *pressure /* Input pressure field */
+                         );
 void AdvanceRichards(PFModule *this_module,
                      double    start_time,   /* Starting time */
                      double    stop_time,    /* Stopping time */
@@ -1448,6 +1452,15 @@ void cplparflowinit_(int *  fcom,
                      int *  subgridcount,
                      int *  nz,
                      int *  ierror);
+
+void cplparflowsetpressure_(float * imp_pressure,
+                            int *   num_soil_layers,
+                            int *   num_cpy_layers,
+                            int *   ghost_size_i_lower,
+                            int *   ghost_size_j_lower,
+                            int *   ghost_size_i_upper,
+                            int *   ghost_size_j_upper,
+                            int *   ierror);
 
 void cplparflowadvance_(double * current_time,
                         double * dt,

@@ -1665,6 +1665,48 @@ SetupRichards(PFModule * this_module)
 }
 
 void
+SetPressureRichards(PFModule * this_module,
+                    Vector * pressure /* Input pressure field */
+                    )
+{
+  PublicXtra *public_xtra = (PublicXtra*)PFModulePublicXtra(this_module);
+  InstanceXtra *instance_xtra =
+    (InstanceXtra *)PFModuleInstanceXtra(this_module);
+  Problem *problem = (public_xtra->problem);
+  ProblemData *problem_data = (instance_xtra->problem_data);
+  PFModule *problem_saturation = (instance_xtra->problem_saturation);
+  PFModule *phase_density = (instance_xtra->phase_density);
+  double gravity = ProblemGravity(problem);
+  double dtmp;
+
+  VectorUpdateCommHandle *handle;
+
+  PFVCopy(pressure, instance_xtra->pressure);
+
+  handle = InitVectorUpdate(instance_xtra->pressure, VectorUpdateAll);
+  FinalizeVectorUpdate(handle);
+
+  /*
+   * Keep density and saturation consistent with the new pressure.
+   * AdvanceRichards copies these into old_density/old_saturation at the
+   * start of the next step, so stale values would show up as a spurious
+   * storage change in the first nonlinear residual.
+   */
+  PFModuleInvokeType(PhaseDensityInvoke, phase_density,
+                     (0, instance_xtra->pressure, instance_xtra->density,
+                      &dtmp, &dtmp, CALCFCN));
+  handle = InitVectorUpdate(instance_xtra->density, VectorUpdateAll);
+  FinalizeVectorUpdate(handle);
+
+  PFModuleInvokeType(SaturationInvoke, problem_saturation,
+                     (instance_xtra->saturation, instance_xtra->pressure,
+                      instance_xtra->density, gravity, problem_data,
+                      CALCFCN));
+  handle = InitVectorUpdate(instance_xtra->saturation, VectorUpdateAll);
+  FinalizeVectorUpdate(handle);
+}
+
+void
 AdvanceRichards(PFModule * this_module, double start_time,      /* Starting time */
                 double stop_time,       /* Stopping time */
                 PFModule * time_step_control,   /* Use this module to control timestep if supplied */
@@ -6185,4 +6227,13 @@ GetMaskRichards(PFModule * this_module)
     (InstanceXtra*)PFModuleInstanceXtra(this_module);
 
   return(instance_xtra->mask);
+}
+
+Vector *
+GetPressureRichards(PFModule * this_module)
+{
+  InstanceXtra *instance_xtra =
+    (InstanceXtra*)PFModuleInstanceXtra(this_module);
+
+  return(instance_xtra->pressure);
 }
