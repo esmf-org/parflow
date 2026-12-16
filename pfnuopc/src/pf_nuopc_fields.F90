@@ -147,6 +147,7 @@ module parflow_nuopc_fields
   real(ESMF_KIND_R4), pointer    :: i_zwt_low(:,:) => null()
   real(ESMF_KIND_R4), pointer    :: i_zwt_high(:,:) => null()
   real(ESMF_KIND_R4), pointer    :: i_zwt_curr(:,:) => null()
+  real(ESMF_KIND_R4), pointer    :: i_se(:,:) => null()
 
   interface create_internal_field
     module procedure create_internal_field_2d
@@ -313,6 +314,7 @@ module parflow_nuopc_fields
     allocate(i_zwt_low(fsize(1), fsize(2)))
     allocate(i_zwt_high(fsize(1), fsize(2)))
     allocate(i_zwt_curr(fsize(1), fsize(2)))
+    allocate(i_se(fsize(1), fsize(2)))
 
     ! add fields to internal field bundle
     isCreated = ESMF_FieldBundleIsCreated(internalFB, rc=rc)
@@ -394,6 +396,7 @@ module parflow_nuopc_fields
     deallocate(i_zwt_low)
     deallocate(i_zwt_high)
     deallocate(i_zwt_curr)
+    deallocate(i_se)
 
     ! destroy internal field bundle
     isCreated = ESMF_FieldBundleIsCreated(internalFB, rc=rc)
@@ -1031,7 +1034,7 @@ module parflow_nuopc_fields
           end if
         end do
         if (found) then
-           if (sat_idx > 2) then
+           if (sat_idx > 1) then
              pf_zwt%ptr(i,j) = sum(pf_dz%ptr(i,1:sat_idx-1,j))
            endif
            pf_zwt%ptr(i,j) = pf_zwt%ptr(i,j) + (pf_dz%ptr(i,sat_idx,j) / 2.0)
@@ -1092,6 +1095,7 @@ module parflow_nuopc_fields
     real             :: tol, maxiter
     real, parameter  :: LVH2O = 2.501E+6 ! heat of vaporization
     real, parameter  :: CNVMH = (3600d0/1000d0) ! convert mm/s to m/h
+    real(ESMF_KIND_R4), parameter :: SE_MIN = 1.0e-6 ! min effective saturation
 
     rc = ESMF_SUCCESS
     forcType = FORCING_ERROR
@@ -1266,19 +1270,29 @@ module parflow_nuopc_fields
       pf_smois%ptr(:,4,:) = ptr_imp_smois4
     endif
 
-    ! calculate pressure for coupled layers
+    ! calculate pressure for coupled layers (inverse van Genuchten)
+    ! SMOIS is volumetric water content (m3/m3); ParFlow SRes/SSat are
+    ! relative saturations, so convert with porosity first:
+    !   Se = (smois/porosity - sres) / (ssat - sres)
+    ! Se is clamped to [SE_MIN, 1]: Se <= 0 would give Inf/NaN from the
+    ! negative power, and Se >= 1 is saturated (pressure = 0).
     i_m(:,:,:) = 1-(1/pf_n%ptr(:,:,:))
     do i=1, pf_cplnz
       where (pf_mask%ptr(:,:) == 1)
-        where (pf_smois%ptr(:,i,:) < pf_ssat%ptr(:,i,:))
-          pf_pressurec%ptr(:,i,:) = -(1/pf_alpha%ptr(:,i,:)) * &
-            ( ( ( ( (pf_smois%ptr(:,i,:)-pf_sres%ptr(:,i,:)) / &
-                    (pf_ssat%ptr(:,i,:)-pf_sres%ptr(:,i,:)) ) &
-                  ** (-1/i_m(:,i,:)) ) -1.0 ) ** (1/pf_n%ptr(:,i,:)) )
-        elsewhere
-          ! Saturated: pressure = 0
-          pf_pressurec%ptr(:,i,:) = 0.0_ESMF_KIND_R4
-        end where
+        i_se(:,:) = ( (pf_smois%ptr(:,i,:) / pf_porosity%ptr(:,i,:)) - &
+                      pf_sres%ptr(:,i,:) ) / &
+                    ( pf_ssat%ptr(:,i,:) - pf_sres%ptr(:,i,:) )
+        i_se(:,:) = min(max(i_se(:,:), SE_MIN), 1.0_ESMF_KIND_R4)
+      elsewhere
+        i_se(:,:) = 1.0_ESMF_KIND_R4
+      end where
+      where ((pf_mask%ptr(:,:) == 1) .and. (i_se(:,:) < 1.0_ESMF_KIND_R4))
+        pf_pressurec%ptr(:,i,:) = -(1/pf_alpha%ptr(:,i,:)) * &
+          ( ( ( i_se(:,:) ** (-1/i_m(:,i,:)) ) - 1.0 ) &
+            ** (1/pf_n%ptr(:,i,:)) )
+      elsewhere (pf_mask%ptr(:,:) == 1)
+        ! Saturated: pressure = 0
+        pf_pressurec%ptr(:,i,:) = 0.0_ESMF_KIND_R4
       end where
     end do
 
@@ -1316,14 +1330,17 @@ module parflow_nuopc_fields
         i_f_low(:,:) = i_f_zwt
       end where
       i_zwt_curr(:,:) = 0.5_ESMF_KIND_R4 * (i_zwt_low(:,:) + i_zwt_high(:,:))
-      if (maxval(abs(i_gws_est - pf_gws%ptr)) <= tol) exit
+      if (maxval(abs(i_gws_est - pf_gws%ptr), &
+                 mask=(pf_mask%ptr == 1)) <= tol) exit
     end do
 
-    ! calculate pressure for non-coupled layers
+    ! calculate pressure for non-coupled layers (hydrostatic)
+    ! pressure head = depth of cell center - depth of water table
     do k = pf_cplnz+1 , pf_nz
       where (pf_mask%ptr(:,:) == 1)
         pf_pressurec%ptr(:,k,:) = &
-          sum(pf_dz%ptr(:,1:k,:), dim=2) - i_zwt_curr(:,:)
+          sum(pf_dz%ptr(:,1:k-1,:), dim=2) + 0.5 * pf_dz%ptr(:,k,:) &
+          - i_zwt_curr(:,:)
       end where
     end do
 
@@ -1334,18 +1351,27 @@ module parflow_nuopc_fields
     real(ESMF_KIND_R4), intent(in)  :: zwt(:,:)
     real(ESMF_KIND_R4), intent(out) :: gws_est(:,:)
 
-    integer :: k
+    integer :: k, k1
 
-    i_prs(:,:,:) = pf_pressure%ptr(:,:,:)
-    i_sat(:,:,:) = pf_saturation%ptr(:,:,:)
+    ! GWS in LIS excludes soil moisture, so only the layers below the
+    ! coupled soil layers (pf_cplnz+1:pf_nz) contribute to the estimate
+    k1 = pf_cplnz + 1
+
     i_m(:,:,:) = 1-(1/pf_n%ptr(:,:,:))
 
-    do k = pf_cplnz+1, pf_nz
-      i_prs(:,k,:) = zwt(:,:) - sum(pf_dz%ptr(:,1:k,:), dim=2)
+    do k = k1, pf_nz
+      ! zwt is a depth (positive down), so below the water table the
+      ! pressure head is positive: depth of cell center - zwt
+      i_prs(:,k,:) = sum(pf_dz%ptr(:,1:k-1,:), dim=2) &
+                     + 0.5 * pf_dz%ptr(:,k,:) - zwt(:,:)
+      ! saturation as ParFlow computes it (van Genuchten):
+      !   S = sres + (ssat - sres) * Se,  S = ssat when pressure >= 0
       where ((pf_mask%ptr(:,:) == 1) .and. (i_prs(:,k,:) >= 0.0))
-        i_sat(:,k,:) = 1.0_ESMF_KIND_R4
+        i_sat(:,k,:) = pf_ssat%ptr(:,k,:)
       elsewhere ((pf_mask%ptr(:,:) == 1) .and. (i_prs(:,k,:) < 0.0))
-        i_sat(:,k,:) = (1.0_ESMF_KIND_R4 + &
+        i_sat(:,k,:) = pf_sres%ptr(:,k,:) + &
+          (pf_ssat%ptr(:,k,:) - pf_sres%ptr(:,k,:)) * &
+          (1.0_ESMF_KIND_R4 + &
           ((pf_alpha%ptr(:,k,:) * abs(i_prs(:,k,:))) &
           ** pf_n%ptr(:,k,:))) ** (-i_m(:,k,:))
       elsewhere
@@ -1357,9 +1383,10 @@ module parflow_nuopc_fields
       gws_est(:,:) = &
         sum( &
           ( &
-            (pf_porosity%ptr * i_sat) + &
-            (pf_ssat%ptr * i_sat * i_prs) &
-          ) * pf_dz%ptr, dim=2 &
+            (pf_porosity%ptr(:,k1:pf_nz,:) * i_sat(:,k1:pf_nz,:)) + &
+            (pf_specific%ptr(:,k1:pf_nz,:) * i_sat(:,k1:pf_nz,:) * &
+             i_prs(:,k1:pf_nz,:)) &
+          ) * pf_dz%ptr(:,k1:pf_nz,:), dim=2 &
         ) * 1000.0
     elsewhere
       gws_est(:,:) = 0.0_ESMF_KIND_R4
