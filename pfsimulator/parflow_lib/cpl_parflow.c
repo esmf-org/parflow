@@ -43,8 +43,6 @@ amps_ThreadLocalDcl(Vector   *, pressure);
 
 void cplparflowinit_(int *  fcom,
                      char * input_file,
-                     int *  numprocs,
-                     int *  subgridcount,
                      int *  nz,
                      int *  ierror)
 {
@@ -122,14 +120,61 @@ void cplparflowinit_(int *  fcom,
   amps_ThreadLocal(pressure) = NewVectorType(grid, 1, 1, vector_cell_centered);
   InitVectorAll(amps_ThreadLocal(pressure), 0.0);
 
-  /* Processor Count X*Y */
+  /* Total Soil Layers (NZ) */
+  *nz = GetInt("ComputationalGrid.NZ");
+
+  *ierror = 0;
+}
+
+
+void cplparflowcheck_(int * numprocs,
+                      int * subgridcount,
+                      int * num_procs_z,
+                      int * short_columns,
+                      int * ierror)
+{
+  ProblemData *problem_data = GetProblemDataRichards(amps_ThreadLocal(solver));
+  Vector *top  = ProblemDataIndexOfDomainTop(problem_data);
+  Vector *mask = GetMaskRichards(amps_ThreadLocal(solver));
+  Grid   *grid = VectorGrid(mask);
+  int     nz   = GetInt("ComputationalGrid.NZ");
+  double  nshort = 0.0;
+  int     sg, i, j;
+
+  /* Total processor count */
   *numprocs = GlobalsNumProcs;
 
   /* Subgrid Count */
   *subgridcount = SubgridArraySize(GridSubgrids(grid));
 
-  /* Total Soil Layers (NZ) */
-  *nz = GetInt("ComputationalGrid.NZ");
+  /* Number of processors in the Z direction */
+  *num_procs_z = GlobalsNumProcsZ;
+
+  ForSubgridI(sg, GridSubgrids(grid))
+  {
+    Subgrid   *subgrid = GridSubgrid(grid, sg);
+    Subvector *t_sub = VectorSubvector(top, sg);
+    Subvector *m_sub = VectorSubvector(mask, sg);
+    double    *t_data = SubvectorData(t_sub);
+    double    *m_data = SubvectorData(m_sub);
+
+    for (j = SubgridIY(subgrid); j < SubgridIY(subgrid) + SubgridNY(subgrid); j++)
+    {
+      for (i = SubgridIX(subgrid); i < SubgridIX(subgrid) + SubgridNX(subgrid); i++)
+      {
+        if (m_data[SubvectorEltIndex(m_sub, i, j, 0)] > 0 &&
+            (int)t_data[SubvectorEltIndex(t_sub, i, j, 0)] != nz - 1)
+        {
+          nshort += 1.0;
+        }
+      }
+    }
+  }
+
+  amps_Invoice inv = amps_NewInvoice("%d", &nshort);
+  amps_AllReduce(amps_CommWorld, inv, amps_Add);
+  amps_FreeInvoice(inv);
+  *short_columns = (int)nshort;
 
   *ierror = 0;
 }

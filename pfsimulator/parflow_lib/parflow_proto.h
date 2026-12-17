@@ -1448,10 +1448,14 @@ void PF2WRF(Vector *pf_vector,
 /* cpl_parflow.c */
 void cplparflowinit_(int *  fcom,
                      char * input_file,
-                     int *  numprocs,
-                     int *  subgridcount,
                      int *  nz,
                      int *  ierror);
+
+void cplparflowcheck_(int * numprocs,
+                      int * subgridcount,
+                      int * num_procs_z,
+                      int * short_columns,
+                      int * ierror);
 
 void cplparflowsetpressure_(float * imp_pressure,
                             int *   num_soil_layers,

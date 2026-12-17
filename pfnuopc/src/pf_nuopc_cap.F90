@@ -520,6 +520,8 @@ module parflow_nuopc
     character(ESMF_MAXSTR)         :: logMsg
     integer                        :: pfsubgridcnt
     integer                        :: pfnumprocs
+    integer                        :: pfnumprocsz
+    integer                        :: pfnshort
     integer(c_int)                 :: totalLWidth(2,1)
     integer(c_int)                 :: totalUWidth(2,1)
     integer                        :: ierr
@@ -591,28 +593,49 @@ module parflow_nuopc
     ! call parflow c interface
     ! void cplparflowinit_(int  *fcom,
     !                      char *input_file,
-    !                      int  *numprocs,
-    !                      int  *subgridcount,
     !                      int  *nz,
     !                      int  *ierror)
     call cplparflowinit(comm, &
-      trim(is%wrap%pfidb_filename(:ext-1))//c_null_char, &
-      pfnumprocs, pfsubgridcnt, is%wrap%nz, ierr)
+      trim(is%wrap%pfidb_filename(:ext-1))//c_null_char, is%wrap%nz, ierr)
     if (ierr .ne. 0) then
       call ESMF_LogSetError(ESMF_RC_NOT_IMPL, &
         msg="cplparflowinit failed.", &
         line=__LINE__, file=__FILE__, rcToReturn=rc)
       return
+    endif
+    ! call parflow c interface
+    ! void cplparflowcheck_(int *numprocs,
+    !                       int *subgridcount,
+    !                       int *num_procs_z,
+    !                       int *short_columns,
+    !                       int *ierror)
+    call cplparflowcheck(pfnumprocs, pfsubgridcnt, &
+      pfnumprocsz, pfnshort, ierr)
+    if (ierr .ne. 0) then
+      call ESMF_LogSetError(ESMF_RC_NOT_IMPL, &
+        msg="cplparflowcheck failed.", &
+        line=__LINE__, file=__FILE__, rcToReturn=rc)
+      return
     elseif (pfnumprocs .ne. petCount) then
       call ESMF_LogSetError(ESMF_RC_NOT_IMPL, &
-        msg="pfnumprocs does not equal component petcount.", &
+        msg="ParFlow processor count must match petCount.", &
         line=__LINE__, file=__FILE__, rcToReturn=rc)
       return
     elseif (pfsubgridcnt .ne. 1) then
       call ESMF_LogSetError(ESMF_RC_NOT_IMPL, &
-        msg="Unsupported subgrid count", &
+        msg="ParFlow subgrid count must be 1.", &
         line=__LINE__, file=__FILE__, rcToReturn=rc)
       return  ! bail out
+    elseif (pfnumprocsz /= 1) then
+      call ESMF_LogSetError(ESMF_RC_NOT_IMPL, &
+        msg="ParFlow Process.Topology.R must be 1.", &
+        line=__LINE__, file=__FILE__, rcToReturn=rc)
+      return
+    elseif (pfnshort /= 0) then
+      call ESMF_LogSetError(ESMF_RC_NOT_IMPL, &
+        msg="ParFlow coupling requires full-height columns", &
+        line=__LINE__, file=__FILE__, rcToReturn=rc)
+      return
     endif
     is%wrap%sg = 0
 
